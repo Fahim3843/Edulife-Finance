@@ -1,10 +1,11 @@
 /**
- * EduLife Finance - Advanced Intelligence Logic (Professional Edition)
+ * EduLife Finance - Enterprise Edition Logic
  */
 
 // State
 let allTransactions = JSON.parse(localStorage.getItem('edulife_transactions')) || [];
 let currentFilter = 'ALL'; // ALL, THIS_MONTH, LAST_MONTH
+let budgetLimit = parseFloat(localStorage.getItem('edulife_budget')) || 50000;
 let trendChartInstance = null;
 let expenseChartInstance = null;
 
@@ -15,6 +16,7 @@ const smartCategorySelect = document.getElementById('smartCategory');
 // Initialize
 function init() {
     updateSmartCategories();
+    document.getElementById('budgetLimit').value = budgetLimit;
     applyFilter(); // Renders reports based on default filter
     transactionForm.addEventListener('submit', handleTransactionSubmit);
 }
@@ -30,6 +32,7 @@ window.switchTab = function (tabId) {
     if (tabId === 'dashboard') tabs[0].classList.add('active');
     if (tabId === 'entry') tabs[1].classList.add('active');
     if (tabId === 'reports') tabs[2].classList.add('active');
+    if (tabId === 'settings') tabs[3].classList.add('active');
 
     if (tabId === 'dashboard') renderCharts(getFilteredTransactions());
 };
@@ -65,6 +68,7 @@ function applyFilter() {
     const filtered = getFilteredTransactions();
     renderReports(filtered);
     renderCharts(filtered);
+    updateBudgetTracker();
 }
 
 // --- Smart Automation: Predictive Entry ---
@@ -157,6 +161,99 @@ function formatCurrency(num) {
     return new Intl.NumberFormat('en-BD', { style: 'currency', currency: 'BDT' }).format(num);
 }
 
+// --- Enterprise Features: Budgeting & Data ---
+
+window.updateBudgetLimit = function () {
+    budgetLimit = parseFloat(document.getElementById('budgetLimit').value) || 0;
+    localStorage.setItem('edulife_budget', budgetLimit);
+    updateBudgetTracker();
+};
+
+function updateBudgetTracker() {
+    // Calculate total expenses for THIS MONTH regardless of filter
+    const now = new Date();
+    const currentMonth = now.getMonth();
+    const currentYear = now.getFullYear();
+
+    const monthlyExpenses = allTransactions.reduce((sum, t) => {
+        const tDate = new Date(t.date);
+        if (t.type === 'Expense' && tDate.getMonth() === currentMonth && tDate.getFullYear() === currentYear) {
+            return sum + t.amount;
+        }
+        return sum;
+    }, 0);
+
+    const percent = budgetLimit > 0 ? (monthlyExpenses / budgetLimit) * 100 : 0;
+    const progressBar = document.getElementById('budgetProgress');
+    const label = document.getElementById('budgetLabel');
+    const alert = document.getElementById('budgetAlert');
+
+    progressBar.style.width = `${Math.min(percent, 100)}%`;
+    label.textContent = `${formatCurrency(monthlyExpenses)} / ${formatCurrency(budgetLimit)}`;
+
+    progressBar.className = 'progress-fill';
+    alert.textContent = "";
+
+    if (percent >= 100) {
+        progressBar.classList.add('danger');
+        alert.textContent = "⚠️ Budget Exceeded!";
+        alert.style.color = "var(--danger)";
+    } else if (percent >= 80) {
+        progressBar.classList.add('warning');
+        alert.textContent = "⚠️ Approaching Limit";
+        alert.style.color = "#fbbf24";
+    }
+}
+
+window.backupData = function () {
+    const dataStr = JSON.stringify(allTransactions, null, 2);
+    const blob = new Blob([dataStr], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `EduLife_Backup_${new Date().toISOString().split('T')[0]}.json`;
+    a.click();
+};
+
+window.restoreData = function (input) {
+    const file = input.files[0];
+    if (!file) return;
+
+    const reader = new FileReader();
+    reader.onload = function (e) {
+        try {
+            const data = JSON.parse(e.target.result);
+            if (Array.isArray(data)) {
+                allTransactions = data;
+                saveData();
+                applyFilter();
+                alert("Data Restored Successfully!");
+            } else {
+                alert("Invalid backup file.");
+            }
+        } catch (err) {
+            alert("Error reading file.");
+        }
+    };
+    reader.readAsText(file);
+};
+
+window.exportToExcel = function () {
+    let csv = "Date,Description,Category,Type,Flow,Amount\n";
+    allTransactions.forEach(t => {
+        const acc = window.FinanceCore.getAccountDetails(t.accountCode);
+        const category = acc ? acc.name : t.accountCode;
+        csv += `${t.date},"${t.description}",${category},${t.type},${t.flow},${t.amount}\n`;
+    });
+
+    const blob = new Blob([csv], { type: "text/csv" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `EduLife_Transactions_${new Date().toISOString().split('T')[0]}.csv`;
+    a.click();
+};
+
 // --- Rendering (Professional) ---
 
 function renderReports(transactions) {
@@ -170,24 +267,7 @@ function renderReports(transactions) {
     document.getElementById('dashCashBalance').textContent = formatCurrency(balanceSheet.assets.current.items["Cash / Bank"] || 0);
 
     // --- Income Statement (Detailed) ---
-    // We need to clear and rebuild the Income Statement card content to show details
-    // But for now, let's just update the existing summary slots and maybe add a "Details" view in PDF.
-    // Wait, user asked for "more details... like real company accounts".
-    // I should inject the detailed rows into the HTML if possible.
-    // The current HTML has fixed rows for Total Revenue/Expense.
-    // I will append detailed rows dynamically.
-
-    // Helper to render detailed rows
-    const renderDetails = (containerId, itemsObj) => {
-        // This helper assumes we have a container. The current HTML structure is a bit rigid.
-        // I will modify the HTML structure via JS to allow inserting details.
-        // Actually, let's just use the existing logic but maybe expand on it in the PDF.
-        // For the UI, I'll stick to the summary to keep it clean, but I'll make the PDF detailed.
-        // OR, I can create a simple list below the totals.
-    };
-
     document.getElementById('totalRevenue').textContent = formatCurrency(incomeStmt.revenue.total);
-    document.getElementById('totalExpenses').textContent = formatCurrency(expenses.total); // Wait, expenses is not defined here.
     document.getElementById('totalExpenses').textContent = formatCurrency(incomeStmt.expenses.total);
 
     const netProfitEl = document.getElementById('netProfit');
