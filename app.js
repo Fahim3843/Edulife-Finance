@@ -1,9 +1,10 @@
 /**
- * EduLife Finance - Enterprise Edition Logic
+ * EduLife Finance - Enterprise Edition Logic (Ultimate)
  */
 
 // State
 let allTransactions = JSON.parse(localStorage.getItem('edulife_transactions')) || [];
+let recurringRules = JSON.parse(localStorage.getItem('edulife_recurring')) || [];
 let currentFilter = 'ALL'; // ALL, THIS_MONTH, LAST_MONTH
 let budgetLimit = parseFloat(localStorage.getItem('edulife_budget')) || 50000;
 let trendChartInstance = null;
@@ -15,10 +16,78 @@ const smartCategorySelect = document.getElementById('smartCategory');
 
 // Initialize
 function init() {
+    checkRecurringTransactions(); // Auto-generate due transactions
     updateSmartCategories();
+    renderCategoryLists();
     document.getElementById('budgetLimit').value = budgetLimit;
     applyFilter(); // Renders reports based on default filter
     transactionForm.addEventListener('submit', handleTransactionSubmit);
+}
+
+// --- Ultimate Features: Recurring Engine ---
+
+function checkRecurringTransactions() {
+    const today = new Date();
+    let added = false;
+
+    recurringRules.forEach(rule => {
+        let nextDue = new Date(rule.nextDueDate);
+
+        // While nextDue is today or in the past
+        while (nextDue <= today) {
+            // Create Transaction
+            const transaction = {
+                id: Date.now() + Math.random(), // Ensure unique ID
+                date: nextDue.toISOString().split('T')[0],
+                type: rule.type,
+                accountCode: rule.accountCode,
+                amount: rule.amount,
+                description: rule.description + " (Auto-Recurring)",
+                payee: rule.payee,
+                flow: rule.flow,
+                receipt: null // No receipt for auto-generated
+            };
+
+            allTransactions.push(transaction);
+            added = true;
+
+            // Advance Date by 1 Month
+            nextDue.setMonth(nextDue.getMonth() + 1);
+        }
+        rule.nextDueDate = nextDue.toISOString().split('T')[0];
+    });
+
+    if (added) {
+        saveData();
+        alert("Recurring transactions have been auto-generated!");
+    }
+}
+
+// --- Ultimate Features: Image Compression ---
+
+function compressImage(file) {
+    return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.readAsDataURL(file);
+        reader.onload = (event) => {
+            const img = new Image();
+            img.src = event.target.result;
+            img.onload = () => {
+                const canvas = document.createElement('canvas');
+                const maxWidth = 800;
+                const scaleSize = maxWidth / img.width;
+                canvas.width = maxWidth;
+                canvas.height = img.height * scaleSize;
+
+                const ctx = canvas.getContext('2d');
+                ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+
+                // Compress to JPEG 0.7 quality
+                resolve(canvas.toDataURL('image/jpeg', 0.7));
+            };
+        };
+        reader.onerror = (error) => reject(error);
+    });
 }
 
 // --- UI Logic: Tabs & Filters ---
@@ -111,7 +180,7 @@ window.updateSmartCategories = function () {
     });
 };
 
-function handleTransactionSubmit(e) {
+async function handleTransactionSubmit(e) {
     e.preventDefault();
 
     const date = document.getElementById('date').value;
@@ -119,6 +188,9 @@ function handleTransactionSubmit(e) {
     const categoryId = smartCategorySelect.value;
     const amount = parseFloat(document.getElementById('amount').value);
     const description = document.getElementById('description').value;
+    const payee = document.getElementById('payee').value;
+    const isRecurring = document.getElementById('isRecurring').checked;
+    const fileInput = document.getElementById('receiptFile');
 
     if (!date || !categoryId || isNaN(amount)) {
         alert("Please fill all fields correctly.");
@@ -131,6 +203,17 @@ function handleTransactionSubmit(e) {
         return;
     }
 
+    // Handle Image Upload
+    let receiptData = null;
+    if (fileInput.files.length > 0) {
+        try {
+            receiptData = await compressImage(fileInput.files[0]);
+        } catch (err) {
+            alert("Error processing image.");
+            return;
+        }
+    }
+
     const transaction = {
         id: Date.now(),
         date,
@@ -138,10 +221,32 @@ function handleTransactionSubmit(e) {
         accountCode: resolved.code,
         amount,
         description,
-        flow
+        payee,
+        flow,
+        receipt: receiptData
     };
 
     allTransactions.push(transaction);
+
+    // Handle Recurring Rule
+    if (isRecurring) {
+        const nextDate = new Date(date);
+        nextDate.setMonth(nextDate.getMonth() + 1); // Next due date is next month
+
+        const rule = {
+            id: Date.now(),
+            description,
+            payee,
+            amount,
+            flow,
+            accountCode: resolved.code,
+            type: resolved.type,
+            nextDueDate: nextDate.toISOString().split('T')[0]
+        };
+        recurringRules.push(rule);
+        alert("Recurring rule set! This transaction will be auto-added monthly.");
+    }
+
     saveData();
     applyFilter();
 
@@ -155,6 +260,7 @@ function handleTransactionSubmit(e) {
 
 function saveData() {
     localStorage.setItem('edulife_transactions', JSON.stringify(allTransactions));
+    localStorage.setItem('edulife_recurring', JSON.stringify(recurringRules));
 }
 
 function formatCurrency(num) {
@@ -170,7 +276,6 @@ window.updateBudgetLimit = function () {
 };
 
 function updateBudgetTracker() {
-    // Calculate total expenses for THIS MONTH regardless of filter
     const now = new Date();
     const currentMonth = now.getMonth();
     const currentYear = now.getFullYear();
@@ -206,12 +311,18 @@ function updateBudgetTracker() {
 }
 
 window.backupData = function () {
-    const dataStr = JSON.stringify(allTransactions, null, 2);
+    const backup = {
+        transactions: allTransactions,
+        recurring: recurringRules,
+        coa: window.FinanceCore.COA,
+        smartCats: window.FinanceCore.SMART_CATEGORIES
+    };
+    const dataStr = JSON.stringify(backup, null, 2);
     const blob = new Blob([dataStr], { type: "application/json" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `EduLife_Backup_${new Date().toISOString().split('T')[0]}.json`;
+    a.download = `EduLife_FullBackup_${new Date().toISOString().split('T')[0]}.json`;
     a.click();
 };
 
@@ -223,14 +334,22 @@ window.restoreData = function (input) {
     reader.onload = function (e) {
         try {
             const data = JSON.parse(e.target.result);
+            // Handle legacy backup (array only) vs new backup (object)
             if (Array.isArray(data)) {
                 allTransactions = data;
-                saveData();
-                applyFilter();
-                alert("Data Restored Successfully!");
-            } else {
-                alert("Invalid backup file.");
+            } else if (data.transactions) {
+                allTransactions = data.transactions;
+                recurringRules = data.recurring || [];
+                // Restore dynamic COA if present
+                if (data.coa) localStorage.setItem('edulife_coa', JSON.stringify(data.coa));
+                if (data.smartCats) localStorage.setItem('edulife_smart_cats', JSON.stringify(data.smartCats));
+                location.reload(); // Reload to apply COA changes
+                return;
             }
+
+            saveData();
+            applyFilter();
+            alert("Data Restored Successfully!");
         } catch (err) {
             alert("Error reading file.");
         }
@@ -239,11 +358,12 @@ window.restoreData = function (input) {
 };
 
 window.exportToExcel = function () {
-    let csv = "Date,Description,Category,Type,Flow,Amount\n";
+    let csv = "Date,Description,Payee,Category,Type,Flow,Amount\n";
     allTransactions.forEach(t => {
         const acc = window.FinanceCore.getAccountDetails(t.accountCode);
         const category = acc ? acc.name : t.accountCode;
-        csv += `${t.date},"${t.description}",${category},${t.type},${t.flow},${t.amount}\n`;
+        const payee = t.payee ? t.payee.replace(/,/g, ' ') : ''; // Escape commas
+        csv += `${t.date},"${t.description}",${payee},${category},${t.type},${t.flow},${t.amount}\n`;
     });
 
     const blob = new Blob([csv], { type: "text/csv" });
@@ -253,6 +373,66 @@ window.exportToExcel = function () {
     a.download = `EduLife_Transactions_${new Date().toISOString().split('T')[0]}.csv`;
     a.click();
 };
+
+// --- Dynamic Category Management ---
+
+window.renderCategoryLists = function () {
+    const listIn = document.getElementById('catListIn');
+    const listOut = document.getElementById('catListOut');
+
+    listIn.innerHTML = '';
+    listOut.innerHTML = '';
+
+    window.FinanceCore.SMART_CATEGORIES.IN.forEach(cat => {
+        const div = document.createElement('div');
+        div.className = 'cat-item';
+        div.innerHTML = `<span>${cat.label}</span> <button class="btn-delete" onclick="removeCategory('${cat.id}', 'IN')">Delete</button>`;
+        listIn.appendChild(div);
+    });
+
+    window.FinanceCore.SMART_CATEGORIES.OUT.forEach(cat => {
+        const div = document.createElement('div');
+        div.className = 'cat-item';
+        div.innerHTML = `<span>${cat.label}</span> <button class="btn-delete" onclick="removeCategory('${cat.id}', 'OUT')">Delete</button>`;
+        listOut.appendChild(div);
+    });
+};
+
+window.addNewCategory = function () {
+    const name = document.getElementById('newCatName').value.trim();
+    const type = document.getElementById('newCatType').value;
+
+    if (!name) { alert("Please enter a name."); return; }
+
+    window.FinanceCore.addCategory(name, type);
+    document.getElementById('newCatName').value = '';
+    renderCategoryLists();
+    updateSmartCategories();
+    alert("Category Added!");
+};
+
+window.removeCategory = function (id, flow) {
+    if (!confirm("Are you sure? This will hide this category from future entries.")) return;
+
+    const success = window.FinanceCore.deleteCategory(id, flow);
+    if (success) {
+        renderCategoryLists();
+        updateSmartCategories();
+    } else {
+        alert("Error deleting category.");
+    }
+};
+
+window.viewReceipt = function (id) {
+    const t = allTransactions.find(t => t.id == id);
+    if (t && t.receipt) {
+        document.getElementById('modalImage').src = t.receipt;
+        document.getElementById('imageModal').style.display = 'flex';
+    } else {
+        alert("No receipt attached.");
+    }
+};
+
 
 // --- Rendering (Professional) ---
 
@@ -327,12 +507,16 @@ function renderReports(transactions) {
     historyList.innerHTML = '';
     transactions.slice().reverse().slice(0, 10).forEach(t => {
         const acc = window.FinanceCore.getAccountDetails(t.accountCode);
+        const payee = t.payee ? `<br><small style="color:var(--text-muted)">${t.payee}</small>` : '';
+        const receiptBtn = t.receipt ? `<button onclick="viewReceipt('${t.id}')" style="padding:2px 5px; font-size:0.7rem;">View Receipt</button>` : '';
+
         const row = document.createElement('tr');
         row.innerHTML = `
             <td>${t.date}</td>
-            <td>${t.description}</td>
+            <td>${t.description} ${payee}</td>
             <td>${acc ? acc.name : t.accountCode}</td>
             <td class="text-right">${formatCurrency(t.amount)}</td>
+            <td>${receiptBtn}</td>
         `;
         historyList.appendChild(row);
     });
@@ -398,10 +582,10 @@ window.downloadPDF = function (reportType) {
 
     if (reportType === 'journal') {
         title = "Detailed Transaction Journal";
-        head = [['Date', 'Description', 'Category', 'Flow', 'Amount']];
+        head = [['Date', 'Description', 'Payee', 'Category', 'Flow', 'Amount']];
         filtered.slice().reverse().forEach(t => {
             const acc = window.FinanceCore.getAccountDetails(t.accountCode);
-            bodyData.push([t.date, t.description, acc ? acc.name : t.accountCode, t.flow, formatCurrency(t.amount)]);
+            bodyData.push([t.date, t.description, t.payee || '-', acc ? acc.name : t.accountCode, t.flow, formatCurrency(t.amount)]);
         });
     } else if (reportType === 'income') {
         title = "Detailed Income Statement";

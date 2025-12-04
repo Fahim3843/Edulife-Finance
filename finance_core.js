@@ -1,9 +1,9 @@
 /**
- * EduLife Finance - Core Accounting Logic (Professional Edition)
+ * EduLife Finance - Core Accounting Logic (Dynamic Edition)
  */
 
-// --- Part 1: Chart of Accounts (COA) ---
-const COA = {
+// --- Part 1: Default Data (Fallback) ---
+const DEFAULT_COA = {
     ASSETS: {
         category: "Assets",
         range: [1000, 1999],
@@ -18,7 +18,7 @@ const COA = {
         category: "Liabilities",
         range: [2000, 2999],
         accounts: [
-            { code: 2001, name: "Loan from Bank/CEO", type: "Current Liability" }, // Simplified as Current
+            { code: 2001, name: "Loan from Bank/CEO", type: "Current Liability" },
             { code: 2002, name: "Accounts Payable", type: "Current Liability" }
         ]
     },
@@ -52,7 +52,6 @@ const COA = {
     }
 };
 
-// --- Part 2: Transaction Types & Logic Matrix ---
 const TRANSACTION_TYPES = {
     INCOME: "Income",
     EXPENSE: "Expense",
@@ -61,7 +60,102 @@ const TRANSACTION_TYPES = {
     LIABILITY_REPAY: "Liability_Repay"
 };
 
-// --- Part 3: Reporting Engine (Professional) ---
+const DEFAULT_SMART_CATEGORIES = {
+    IN: [
+        { id: 'fee', label: 'Student Fees / Tuition', code: 4002, type: TRANSACTION_TYPES.INCOME },
+        { id: 'loan_in', label: 'Loan Received (from Bank/CEO)', code: 2001, type: TRANSACTION_TYPES.LIABILITY_TAKE },
+        { id: 'service', label: 'Service Charges / Other Income', code: 4003, type: TRANSACTION_TYPES.INCOME }
+    ],
+    OUT: [
+        { id: 'salary', label: 'Staff Salary & Bonus', code: 5001, type: TRANSACTION_TYPES.EXPENSE },
+        { id: 'rent', label: 'Office Rent', code: 5002, type: TRANSACTION_TYPES.EXPENSE },
+        { id: 'utility', label: 'Utilities (Bill Payment)', code: 5003, type: TRANSACTION_TYPES.EXPENSE },
+        { id: 'marketing', label: 'Marketing / Ads', code: 5004, type: TRANSACTION_TYPES.EXPENSE },
+        { id: 'snacks', label: 'Office Snacks / Tea', code: 5005, type: TRANSACTION_TYPES.EXPENSE },
+        { id: 'asset', label: 'Buy Equipment (PC/Furniture)', code: 1100, type: TRANSACTION_TYPES.ASSET_BUY },
+        { id: 'loan_repay', label: 'Repay Loan Installment', code: 2001, type: TRANSACTION_TYPES.LIABILITY_REPAY }
+    ]
+};
+
+// --- Part 2: Dynamic State ---
+let COA = JSON.parse(localStorage.getItem('edulife_coa')) || DEFAULT_COA;
+let SMART_CATEGORIES = JSON.parse(localStorage.getItem('edulife_smart_cats')) || DEFAULT_SMART_CATEGORIES;
+
+function saveState() {
+    localStorage.setItem('edulife_coa', JSON.stringify(COA));
+    localStorage.setItem('edulife_smart_cats', JSON.stringify(SMART_CATEGORIES));
+}
+
+// --- Part 3: Dynamic Management Functions ---
+
+function addCategory(name, flow) {
+    const id = name.toLowerCase().replace(/\s+/g, '_');
+
+    // 1. Create new Account Code
+    let group, type, codeStart;
+    if (flow === 'IN') {
+        group = COA.REVENUE;
+        type = "Revenue";
+        codeStart = 4000;
+    } else {
+        group = COA.EXPENSES;
+        type = "Expense";
+        codeStart = 5000;
+    }
+
+    // Generate unique code
+    let newCode = codeStart + 1;
+    const existingCodes = group.accounts.map(a => a.code);
+    while (existingCodes.includes(newCode)) {
+        newCode++;
+    }
+
+    // Add to COA
+    group.accounts.push({ code: newCode, name: name, type: type });
+
+    // 2. Add to Smart Categories
+    const smartEntry = {
+        id: id,
+        label: name,
+        code: newCode,
+        type: flow === 'IN' ? TRANSACTION_TYPES.INCOME : TRANSACTION_TYPES.EXPENSE
+    };
+
+    if (flow === 'IN') SMART_CATEGORIES.IN.push(smartEntry);
+    else SMART_CATEGORIES.OUT.push(smartEntry);
+
+    saveState();
+    return true;
+}
+
+function deleteCategory(id, flow) {
+    const list = flow === 'IN' ? SMART_CATEGORIES.IN : SMART_CATEGORIES.OUT;
+    const index = list.findIndex(i => i.id === id);
+
+    if (index === -1) return false;
+
+    const item = list[index];
+
+    // Remove from Smart Categories
+    list.splice(index, 1);
+
+    // Remove from COA (Optional: strictly speaking we should check if used, but for simplicity we remove)
+    // We find the account by code and remove it
+    const group = flow === 'IN' ? COA.REVENUE : COA.EXPENSES;
+    const coaIndex = group.accounts.findIndex(a => a.code === item.code);
+    if (coaIndex !== -1) group.accounts.splice(coaIndex, 1);
+
+    saveState();
+    return true;
+}
+
+function resetDefaults() {
+    localStorage.removeItem('edulife_coa');
+    localStorage.removeItem('edulife_smart_cats');
+    location.reload();
+}
+
+// --- Part 4: Reporting Engine (Unchanged logic, uses dynamic COA) ---
 
 function getAccountDetails(code) {
     code = parseInt(code);
@@ -69,7 +163,7 @@ function getAccountDetails(code) {
         const acc = group.accounts.find(a => a.code === code);
         if (acc) return acc;
     }
-    return null;
+    return null; // Handle deleted accounts gracefully
 }
 
 function generateIncomeStatement(transactions) {
@@ -78,81 +172,58 @@ function generateIncomeStatement(transactions) {
 
     transactions.forEach(t => {
         const acc = getAccountDetails(t.accountCode);
-        if (!acc) return;
+        const name = acc ? acc.name : `Unknown (${t.accountCode})`; // Handle deleted
 
         if (t.type === TRANSACTION_TYPES.INCOME) {
             revenue.total += t.amount;
-            revenue.items[acc.name] = (revenue.items[acc.name] || 0) + t.amount;
+            revenue.items[name] = (revenue.items[name] || 0) + t.amount;
         } else if (t.type === TRANSACTION_TYPES.EXPENSE) {
             expenses.total += t.amount;
-            expenses.items[acc.name] = (expenses.items[acc.name] || 0) + t.amount;
+            expenses.items[name] = (expenses.items[name] || 0) + t.amount;
         }
     });
 
-    return {
-        revenue,
-        expenses,
-        netProfit: revenue.total - expenses.total
-    };
+    return { revenue, expenses, netProfit: revenue.total - expenses.total };
 }
 
 function generateBalanceSheet(transactions) {
-    // Initialize Balances
     let assets = { current: { total: 0, items: {} }, nonCurrent: { total: 0, items: {} } };
     let liabilities = { current: { total: 0, items: {} }, longTerm: { total: 0, items: {} } };
     let equity = { total: 0, items: {} };
 
-    // Calculate Net Profit for Retained Earnings
     const incomeStmt = generateIncomeStatement(transactions);
     const retainedEarnings = incomeStmt.netProfit;
-
-    // Process Transactions for Balance Sheet Impact
-    // Simplified Logic: We track "Cash" as a single Current Asset bucket for all flows
-    // In a real double-entry, every transaction touches Cash (or Bank).
-    // Here we simulate the "Cash" account balance based on flows.
 
     let cashBalance = 0;
 
     transactions.forEach(t => {
         const acc = getAccountDetails(t.accountCode);
-        if (!acc) return;
+        const name = acc ? acc.name : `Unknown (${t.accountCode})`;
 
-        // Cash Impact
         if (t.flow === 'IN') cashBalance += t.amount;
         else if (t.flow === 'OUT') cashBalance -= t.amount;
 
-        // Specific Account Impact (Contra-entry to Cash)
         if (t.type === TRANSACTION_TYPES.ASSET_BUY) {
-            // Asset increases
-            if (acc.type === "Non-Current Asset") {
+            if (acc && acc.type === "Non-Current Asset") {
                 assets.nonCurrent.total += t.amount;
-                assets.nonCurrent.items[acc.name] = (assets.nonCurrent.items[acc.name] || 0) + t.amount;
+                assets.nonCurrent.items[name] = (assets.nonCurrent.items[name] || 0) + t.amount;
             } else {
                 assets.current.total += t.amount;
-                assets.current.items[acc.name] = (assets.current.items[acc.name] || 0) + t.amount;
+                assets.current.items[name] = (assets.current.items[name] || 0) + t.amount;
             }
         } else if (t.type === TRANSACTION_TYPES.LIABILITY_TAKE) {
-            // Liability increases
-            liabilities.current.total += t.amount; // Default to current for simplicity
-            liabilities.current.items[acc.name] = (liabilities.current.items[acc.name] || 0) + t.amount;
+            liabilities.current.total += t.amount;
+            liabilities.current.items[name] = (liabilities.current.items[name] || 0) + t.amount;
         } else if (t.type === TRANSACTION_TYPES.LIABILITY_REPAY) {
-            // Liability decreases
             liabilities.current.total -= t.amount;
-            liabilities.current.items[acc.name] = (liabilities.current.items[acc.name] || 0) - t.amount;
+            liabilities.current.items[name] = (liabilities.current.items[name] || 0) - t.amount;
         }
-        // Income/Expense are handled in Equity via Retained Earnings
     });
 
-    // Add Cash to Current Assets
     assets.current.total += cashBalance;
     assets.current.items["Cash / Bank"] = cashBalance;
 
-    return {
-        assets,
-        liabilities,
-        equity,
-        retainedEarnings
-    };
+    return { assets, liabilities, equity, retainedEarnings };
 }
 
 function generateCashFlow(transactions) {
@@ -190,25 +261,6 @@ function generateCashFlow(transactions) {
     };
 }
 
-
-// --- Part 4: Smart Automation (Manager Mode) ---
-const SMART_CATEGORIES = {
-    IN: [
-        { id: 'fee', label: 'Student Fees / Tuition', code: 4002, type: TRANSACTION_TYPES.INCOME },
-        { id: 'loan_in', label: 'Loan Received (from Bank/CEO)', code: 2001, type: TRANSACTION_TYPES.LIABILITY_TAKE },
-        { id: 'service', label: 'Service Charges / Other Income', code: 4003, type: TRANSACTION_TYPES.INCOME }
-    ],
-    OUT: [
-        { id: 'salary', label: 'Staff Salary & Bonus', code: 5001, type: TRANSACTION_TYPES.EXPENSE },
-        { id: 'rent', label: 'Office Rent', code: 5002, type: TRANSACTION_TYPES.EXPENSE },
-        { id: 'utility', label: 'Utilities (Bill Payment)', code: 5003, type: TRANSACTION_TYPES.EXPENSE },
-        { id: 'marketing', label: 'Marketing / Ads', code: 5004, type: TRANSACTION_TYPES.EXPENSE },
-        { id: 'snacks', label: 'Office Snacks / Tea', code: 5005, type: TRANSACTION_TYPES.EXPENSE },
-        { id: 'asset', label: 'Buy Equipment (PC/Furniture)', code: 1100, type: TRANSACTION_TYPES.ASSET_BUY },
-        { id: 'loan_repay', label: 'Repay Loan Installment', code: 2001, type: TRANSACTION_TYPES.LIABILITY_REPAY }
-    ]
-};
-
 function resolveSmartTransaction(flow, categoryId) {
     const list = flow === 'IN' ? SMART_CATEGORIES.IN : SMART_CATEGORIES.OUT;
     const item = list.find(i => i.id === categoryId);
@@ -224,5 +276,8 @@ window.FinanceCore = {
     generateIncomeStatement,
     generateBalanceSheet,
     generateCashFlow,
-    getAccountDetails
+    getAccountDetails,
+    addCategory,
+    deleteCategory,
+    resetDefaults
 };
